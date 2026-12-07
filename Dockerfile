@@ -12,8 +12,16 @@ RUN pip install --no-cache-dir uv
 
 COPY . .
 
-# Install Python dependencies using uv sync
-RUN uv sync --frozen --no-dev --extra disk --extra firestore
+# Install Python dependencies using uv sync.
+# Retry the sync to tolerate flaky PyPI egress in CI builds: uv caches
+# already-downloaded wheels across attempts within this layer, so each retry
+# only needs to fetch whatever failed to connect last time.
+ENV UV_HTTP_TIMEOUT=120
+RUN for i in 1 2 3 4 5; do \
+        uv sync --frozen --no-dev --extra disk --extra firestore && break; \
+        echo "uv sync attempt $i failed, retrying in 10s..."; sleep 10; \
+    done; \
+    uv sync --frozen --no-dev --extra disk --extra firestore
 
 # Create non-root user for security
 RUN useradd --create-home --shell /bin/bash app \
@@ -42,4 +50,4 @@ ENV TOOLS=""
 
 # Use entrypoint for the base command and CMD for args
 ENTRYPOINT ["/bin/sh", "-c"]
-CMD ["uv run main.py --transport streamable-http ${TOOL_TIER:+--tool-tier \"$TOOL_TIER\"} ${TOOLS:+--tools $TOOLS}"]
+CMD ["uv run --no-sync main.py --transport streamable-http ${TOOL_TIER:+--tool-tier \"$TOOL_TIER\"} ${TOOLS:+--tools $TOOLS}"]
